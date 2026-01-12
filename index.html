@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>ALTBAUSTUDIOS - Explorer</title>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@100;300;700&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; color: white; font-family: 'Montserrat', sans-serif; cursor: crosshair; }
+        
+        /* WEISSER INTRO SCREEN */
+        #intro-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #fff; display: flex; justify-content: center; align-items: center;
+            z-index: 2000; transition: opacity 2s ease;
+        }
+        #intro-text {
+            color: #000; font-weight: 700; letter-spacing: 15px; font-size: 4rem;
+            text-transform: uppercase; opacity: 0; transition: opacity 1.5s ease;
+            text-align: center; padding: 0 20px;
+        }
+
+        /* SCHWARZES UI MENÜ */
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center;
+            align-items: center; z-index: 1000; transition: opacity 1.5s;
+            background: #000;
+        }
+        .card { text-align: center; padding: 60px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(0,0,0,0.8); backdrop-filter: blur(20px); }
+        
+        h1 { font-weight: 300; letter-spacing: 20px; color: #fff; margin-bottom: 50px; text-transform: uppercase; font-size: 2.5rem; }
+        
+        #loading-info { color: #fff; letter-spacing: 3px; font-size: 12px; text-transform: uppercase; margin-top: 20px; opacity: 0.6; }
+
+        .file-label {
+            display: inline-block; width: 320px; padding: 22px; border: 2px solid rgba(255, 255, 255, 0.8); 
+            color: #fff; text-transform: uppercase; letter-spacing: 5px; font-size: 14px; font-weight: 700;
+        }
+
+        #menu-overlay { display: none; }
+        .btn-interact { cursor: pointer; transition: 0.4s ease; text-decoration: none; display: inline-block; }
+        .btn-interact:hover { background: #fff; color: #000; box-shadow: 0 0 30px rgba(255,255,255,0.2); }
+
+        @media (max-width: 768px) {
+            #intro-text { font-size: 2rem; letter-spacing: 8px; }
+            h1 { font-size: 1.5rem; letter-spacing: 10px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="intro-screen">
+        <div id="intro-text">ALTBAUSTUDIOS<br>Season 0.</div>
+    </div>
+
+    <div id="start-screen" class="overlay" style="opacity: 0;">
+        <div class="card">
+            <h1>Explorer</h1>
+            <div id="status-container">
+                <div class="file-label">Initialisiere Wald...</div>
+                <div id="loading-info">Warte auf Daten...</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="menu-overlay" class="overlay">
+        <div class="card">
+            <h1 style="font-size: 25px;">PAUSE</h1>
+            <div class="file-label btn-interact" onclick="toggleMenu()">WEITER</div>
+        </div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // --- PFAD ZUR DATEI (Muss im selben GitHub-Ordner liegen) ---
+        const PLY_FILE_PATH = 'model.ply'; 
+
+        let scene, camera, renderer, composer, particles, isPaused = true;
+        let flashlight, flashlightTarget, modelBounds = new THREE.Box3();
+        let pitch = 0, yaw = 0, fixedHeight = -1.8, walkCycle = 0, stepTrigger = 0;
+        const keys = { w: false, a: false, s: false, d: false };
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        // Intro Timing & Start des Ladevorgangs
+        window.addEventListener('load', () => {
+            const txt = document.getElementById('intro-text');
+            const intro = document.getElementById('intro-screen');
+            const start = document.getElementById('start-screen');
+            
+            setTimeout(() => { txt.style.opacity = 1; }, 800);
+            setTimeout(() => { 
+                txt.style.opacity = 0;
+                setTimeout(() => { 
+                    intro.style.opacity = 0;
+                    start.style.opacity = 1;
+                    loadModel(); // Startet den Download von model.ply
+                    setTimeout(() => { intro.style.display = 'none'; }, 2000);
+                }, 1500);
+            }, 4000);
+        });
+
+        function loadModel() {
+            const loader = new PLYLoader();
+            const info = document.getElementById('loading-info');
+            const statusBox = document.getElementById('status-container');
+
+            loader.load(
+                PLY_FILE_PATH,
+                (geometry) => {
+                    setupScene(geometry);
+                    // Ersetzt "Lade..." durch den interaktiven Button
+                    statusBox.innerHTML = '<div class="file-label btn-interact" id="start-btn">Explore Nature</div>';
+                    document.getElementById('start-btn').onclick = () => {
+                        document.getElementById('start-screen').style.opacity = '0';
+                        setTimeout(() => {
+                            document.getElementById('start-screen').style.display = 'none';
+                            isPaused = false;
+                            renderer.domElement.requestPointerLock();
+                            playEpicDrone(); // Hollywood-Raunen starten
+                            // Intro-Kamerafahrt
+                            new TWEEN.Tween(camera.position).to({ z: geometry.boundingBox.getSize(new THREE.Vector3()).z * 0.45 }, 6000).easing(TWEEN.Easing.Cubic.InOut).start();
+                        }, 1000);
+                    };
+                },
+                (xhr) => {
+                    if (xhr.lengthComputable) {
+                        const percent = Math.round((xhr.loaded / xhr.total) * 100);
+                        info.innerText = percent + "% geladen";
+                    }
+                },
+                (err) => { info.innerText = "Fehler: model.ply nicht gefunden!"; console.error(err); }
+            );
+        }
+
+        function setupScene(geometry) {
+            geometry.center();
+            geometry.rotateX(-Math.PI / 2);
+
+            // Farbanpassung (Naturtöne boosten, Weiß reduzieren)
+            if (geometry.attributes.color) {
+                const colors = geometry.attributes.color.array;
+                for (let i = 0; i < colors.length; i += 3) {
+                    let r = colors[i], g = colors[i+1], b = colors[i+2];
+                    let avg = (r + g + b) / 3;
+                    let isWhite = (Math.abs(r - avg) < 0.04 && avg > 0.35);
+
+                    if (!isWhite) {
+                        colors[i] *= 1.45; colors[i+1] *= 1.5; colors[i+2] *= 1.4;
+                    } else {
+                        colors[i] *= 0.6; colors[i+1] *= 0.6; colors[i+2] *= 0.6;
+                    }
+                    for (let j = 0; j < 3; j++) {
+                        if (colors[i+j] > 0.3) colors[i+j] = 0.3 + (colors[i+j] - 0.3) * 0.01;
+                        colors[i+j] *= 1.25; 
+                    }
+                }
+                geometry.attributes.color.needsUpdate = true;
+            }
+
+            particles = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 0.016, vertexColors: true, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, map: createCircleTexture() }));
+            scene.add(particles);
+
+            geometry.computeBoundingBox();
+            modelBounds = geometry.boundingBox.clone().expandByScalar(50); 
+            camera.position.set(0, fixedHeight, geometry.boundingBox.getSize(new THREE.Vector3()).z * 1.1);
+        }
+
+        // --- HOLLYWOOD SOUND LOGIK ---
+        function playEpicDrone() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc1 = audioCtx.createOscillator();
+            const filter = audioCtx.createBiquadFilter();
+            const gain = audioCtx.createGain();
+            osc1.type = 'sawtooth';
+            osc1.frequency.setValueAtTime(35, audioCtx.currentTime);
+            filter.type = 'lowpass'; filter.frequency.value = 60;
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.45, audioCtx.currentTime + 3.5);
+            gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 12);
+            osc1.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+            osc1.start(); osc1.stop(audioCtx.currentTime + 13);
+            setTimeout(() => { if(!isPaused) playEpicDrone(); }, 15000 + Math.random() * 10000);
+        }
+
+        function playStepSound() {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.frequency.setValueAtTime(30, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.15);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+        }
+
+        init();
+        function init() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0x000000, 2, 32); 
+            camera = new THREE.PerspectiveCamera(85, window.innerWidth / window.innerHeight, 0.01, 20000);
+            camera.rotation.order = 'YXZ';
+            flashlight = new THREE.SpotLight(0xffffff, 22, 55, Math.PI / 4, 0.6, 1.8);
+            flashlightTarget = new THREE.Object3D();
+            scene.add(flashlight); scene.add(flashlightTarget);
+            flashlight.target = flashlightTarget;
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+            composer = new EffectComposer(renderer);
+            composer.addPass(new RenderPass(scene, camera));
+            composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.1, 0.1, 0.99));
+            window.addEventListener('keydown', e => { if(e.key === "Escape") toggleMenu(); if(keys.hasOwnProperty(e.key.toLowerCase())) keys[e.key.toLowerCase()] = true; });
+            window.addEventListener('keyup', e => { if(keys.hasOwnProperty(e.key.toLowerCase())) keys[e.key.toLowerCase()] = false; });
+            window.addEventListener('mousemove', e => {
+                if (document.pointerLockElement === renderer.domElement && !isPaused) {
+                    yaw -= e.movementX * 0.0008; pitch -= e.movementY * 0.0008;
+                    pitch = Math.max(-1.4, Math.min(1.4, pitch));
+                    camera.rotation.set(pitch, yaw, 0);
+                }
+            });
+            const script = document.createElement('script');
+            script.src = "https://cdnjs.cloudflare.com/ajax/libs/tween.js/23.1.1/tween.umd.js";
+            document.head.appendChild(script);
+            animate();
+        }
+
+        function createCircleTexture() {
+            const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+            grad.addColorStop(0, 'white'); grad.addColorStop(0.4, 'rgba(20,20,20,0.1)'); grad.addColorStop(1, 'black');
+            ctx.fillStyle = grad; ctx.fillRect(0, 0, 64, 64);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        window.toggleMenu = () => {
+            isPaused = !isPaused;
+            document.getElementById('menu-overlay').style.display = isPaused ? 'flex' : 'none';
+            if(!isPaused) renderer.domElement.requestPointerLock(); else document.exitPointerLock();
+        }
+
+        function animate(time) {
+            requestAnimationFrame(animate);
+            if(typeof TWEEN !== 'undefined') TWEEN.update(time);
+            if (!isPaused && particles) {
+                const speed = 0.022; 
+                const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+                const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0), dir);
+                let moved = false; const oldPos = camera.position.clone();
+                if (keys.w) { camera.position.addScaledVector(new THREE.Vector3(dir.x, 0, dir.z).normalize(), speed); moved = true; }
+                if (keys.s) { camera.position.addScaledVector(new THREE.Vector3(dir.x, 0, dir.z).normalize(), -speed); moved = true; }
+                if (keys.a) { camera.position.addScaledVector(side, speed); moved = true; }
+                if (keys.d) { camera.position.addScaledVector(side, -speed); moved = true; }
+                if (!modelBounds.containsPoint(camera.position)) camera.position.copy(oldPos);
+                flashlight.position.copy(camera.position);
+                flashlightTarget.position.copy(camera.position.clone().add(dir.multiplyScalar(5)));
+                if (moved) {
+                    walkCycle += 0.15; camera.position.y = fixedHeight + Math.sin(walkCycle) * 0.02;
+                    if (Math.sin(walkCycle) < -0.9 && stepTrigger === 0) { playStepSound(); stepTrigger = 1; }
+                    if (Math.sin(walkCycle) > 0) stepTrigger = 0;
+                } else { camera.position.y = THREE.MathUtils.lerp(camera.position.y, fixedHeight, 0.1); }
+            }
+            composer.render();
+        }
+        renderer?.domElement.addEventListener('click', () => { if(!isPaused) renderer.domElement.requestPointerLock(); });
+    </script>
+</body>
+</html>
